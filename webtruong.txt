@@ -1,0 +1,615 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { 
+  getFirestore, collection, doc, onSnapshot, addDoc, 
+  updateDoc, deleteDoc, serverTimestamp, arrayUnion, arrayRemove, setDoc, getDoc, query, orderBy
+} from 'firebase/firestore';
+import { 
+  Home, Shield, Send, School, CheckCircle, 
+  User, LogOut, MessageCircle, Edit3, Save,
+  Heart, Megaphone, Newspaper, RefreshCw, Trash2, ArrowLeft, Mail, ChevronUp, Search, Star, Users, Repeat, XCircle
+} from 'lucide-react';
+
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'thcs-thong-binh-v12-9-12';
+
+const CATEGORIES = ['Tâm sự', 'Hỏi bài', 'Tình bạn', 'Tình yêu', 'Góp ý'];
+const ADMIN_ACCOUNT = { user: "halevy2014", pass: "5a5maidinh", name: "Hà Lê Vy" };
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [view, setView] = useState('feed'); 
+  const [posts, setPosts] = useState([]);
+  const [transfers, setTransfers] = useState([]);
+  const [allUsers, setAllUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [activeChat, setActiveChat] = useState(null);
+
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      if (u) {
+        setUser(u);
+        const savedSession = localStorage.getItem(`session_${appId}`);
+        if (savedSession) {
+          const sessionData = JSON.parse(savedSession);
+          setProfile(sessionData.username === ADMIN_ACCOUNT.user ? {...sessionData, role: 'admin'} : sessionData);
+        }
+      }
+      setLoading(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    const pRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
+    const tRef = collection(db, 'artifacts', appId, 'public', 'data', 'transfers');
+    const uRef = collection(db, 'artifacts', appId, 'public', 'data', 'users');
+
+    const unsubPosts = onSnapshot(pRef, (s) => setPosts(s.docs.map(d => ({id: d.id, ...d.data()})).sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))), (err) => console.error(err));
+    const unsubTrans = onSnapshot(tRef, (s) => setTransfers(s.docs.map(d => ({id: d.id, ...d.data()})).sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))), (err) => console.error(err));
+    const unsubUsers = onSnapshot(uRef, (s) => setAllUsers(s.docs.map(d => ({id: d.id, ...d.data()}))), (err) => console.error(err));
+
+    return () => { unsubPosts(); unsubTrans(); unsubUsers(); };
+  }, [profile]);
+
+  const handleLogin = async (username, password) => {
+    const cleanUser = username.toLowerCase().trim();
+    if (cleanUser === ADMIN_ACCOUNT.user && password === ADMIN_ACCOUNT.pass) {
+      const adminData = { username: cleanUser, fullName: ADMIN_ACCOUNT.name, className: "ADMIN", role: "admin", grade: 99 };
+      setProfile(adminData);
+      localStorage.setItem(`session_${appId}`, JSON.stringify(adminData));
+      return;
+    }
+    const uRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', cleanUser);
+    const uDoc = await getDoc(uRef);
+    if (uDoc.exists() && uDoc.data().password === password) {
+      setProfile(uDoc.data());
+      localStorage.setItem(`session_${appId}`, JSON.stringify(uDoc.data()));
+    } else {
+      throw new Error("Sai tài khoản hoặc mật khẩu!");
+    }
+  };
+
+  const handleRegister = async (regData) => {
+    const cleanUser = regData.username.toLowerCase().trim();
+    const uRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', cleanUser);
+    const uDoc = await getDoc(uRef);
+    if (uDoc.exists()) throw new Error("Tên này đã có người dùng!");
+    const gradeMatch = regData.className.match(/\d+/);
+    const grade = gradeMatch ? parseInt(gradeMatch[0]) : 6;
+    const newProfile = { ...regData, username: cleanUser, grade, role: 'student' };
+    await setDoc(uRef, newProfile);
+    setProfile(newProfile);
+    localStorage.setItem(`session_${appId}`, JSON.stringify(newProfile));
+  };
+
+  if (loading) return <div className="h-screen flex items-center justify-center bg-blue-900 text-white font-black italic">ĐANG TẢI...</div>;
+  if (!profile) return <AuthScreen onLogin={handleLogin} onRegister={handleRegister} />;
+
+  return (
+    <div className={`min-h-screen ${profile.role === 'admin' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
+      <header className={`sticky top-0 z-50 border-b backdrop-blur-md ${profile.role === 'admin' ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'} shadow-sm`}>
+        <div className="max-w-4xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2 cursor-pointer" onClick={() => { setView('feed'); setActiveChat(null); }}>
+            <div className="bg-blue-600 p-2 rounded-xl text-white"><School size={18}/></div>
+            <span className="font-black text-xs uppercase tracking-tighter">THCS Thông Bình</span>
+          </div>
+          <nav className="flex gap-1">
+            <NavTab active={view === 'feed'} icon={<Home size={18}/>} onClick={() => setView('feed')} />
+            <NavTab active={view === 'inbox'} icon={<Mail size={18}/>} onClick={() => setView('inbox')} />
+            <NavTab active={view === 'transfer'} icon={<Repeat size={18}/>} onClick={() => setView('transfer')} />
+            {profile.role === 'admin' && <NavTab active={view === 'admin'} icon={<Shield size={18}/>} onClick={() => setView('admin')} danger />}
+            <button onClick={() => { localStorage.removeItem(`session_${appId}`); setProfile(null); }} className="p-2 text-slate-400 hover:text-red-500"><LogOut size={18}/></button>
+          </nav>
+        </div>
+      </header>
+
+      <main className="max-w-xl mx-auto px-4 py-8 pb-24">
+        {activeChat ? (
+          <ChatBox currentUser={profile} otherUser={activeChat} db={db} appId={appId} onBack={() => setActiveChat(null)} />
+        ) : (
+          <>
+            {view === 'feed' && <FeedView posts={posts} profile={profile} db={db} appId={appId} user={user} onChat={setActiveChat} />}
+            {view === 'inbox' && <InboxView currentUser={profile} allUsers={allUsers} onChat={setActiveChat} />}
+            {view === 'transfer' && <TransferView profile={profile} db={db} appId={appId} transfers={transfers} />}
+            {view === 'admin' && <AdminDashboard posts={posts} allUsers={allUsers} db={db} appId={appId} transfers={transfers} />}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function NavTab({ active, icon, onClick, danger }) {
+  return (
+    <button onClick={onClick} className={`p-2.5 rounded-xl transition-all ${active ? (danger ? 'bg-red-600 text-white' : 'bg-blue-600 text-white') : 'text-slate-400 hover:bg-slate-100'}`}>
+      {icon}
+    </button>
+  );
+}
+
+function AuthScreen({ onLogin, onRegister }) {
+  const [mode, setMode] = useState('login');
+  const [form, setForm] = useState({ username: '', password: '', fullName: '', className: '' });
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      if (mode === 'login') await onLogin(form.username, form.password);
+      else await onRegister(form);
+    } catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 font-sans">
+      <div className="w-full max-w-sm bg-white rounded-[40px] shadow-2xl p-9">
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-blue-600 rounded-3xl flex items-center justify-center text-white mx-auto mb-4 font-black text-2xl">TB</div>
+          <h2 className="text-xl font-black uppercase text-slate-800 tracking-tight">THCS THÔNG BÌNH</h2>
+        </div>
+        <div className="flex bg-slate-100 p-1 rounded-2xl mb-6">
+          <button onClick={() => setMode('login')} className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase ${mode === 'login' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-400'}`}>Đăng nhập</button>
+          <button onClick={() => setMode('register')} className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase ${mode === 'register' ? 'bg-white shadow-sm text-blue-600' : 'text-slate-400'}`}>Đăng ký</button>
+        </div>
+        {error && <div className="mb-4 p-4 bg-red-50 text-red-600 rounded-2xl text-[10px] font-bold uppercase">{error}</div>}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <input required placeholder="Tên đăng nhập" value={form.username} onChange={e => setForm({...form, username: e.target.value})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none border border-transparent focus:border-blue-200" />
+          <input required type="password" placeholder="Mật khẩu" value={form.password} onChange={e => setForm({...form, password: e.target.value})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none border border-transparent focus:border-blue-200" />
+          {mode === 'register' && (
+            <>
+              <input required placeholder="HỌ VÀ TÊN" value={form.fullName} onChange={e => setForm({...form, fullName: e.target.value.toUpperCase()})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none" />
+              <input required placeholder="LỚP (VD: 6A1)" value={form.className} onChange={e => setForm({...form, className: e.target.value.toUpperCase()})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none" />
+            </>
+          )}
+          <button disabled={loading} className="w-full bg-slate-900 text-white py-5 rounded-2xl font-black text-[10px] uppercase shadow-lg disabled:opacity-50">
+            {loading ? 'ĐANG KẾT NỐI...' : 'BẮT ĐẦU'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function FeedView({ posts, profile, db, appId, user, onChat }) {
+  const [content, setContent] = useState('');
+  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [isAnon, setIsAnon] = useState(true);
+
+  const submitPost = async () => {
+    if (!content.trim()) return;
+    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'posts'), {
+      content: content.trim(),
+      author: isAnon ? 'Ẩn danh' : profile.fullName,
+      className: isAnon ? '?' : profile.className,
+      category,
+      isAnon,
+      status: profile.role === 'admin' ? 'approved' : 'pending',
+      likes: [],
+      authorUsername: profile.username,
+      createdAt: serverTimestamp()
+    });
+    setContent('');
+    if(profile.role !== 'admin') alert("Đã gửi! Chờ Hà Lê Vy duyệt nhé.");
+  };
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-500">
+      <div className="bg-white p-6 rounded-[32px] border border-slate-200 shadow-sm">
+        <textarea placeholder="Gửi tâm sự của bạn lên Confession..." value={content} onChange={e => setContent(e.target.value)} className="w-full p-4 bg-slate-50 rounded-2xl text-sm min-h-[100px] outline-none resize-none border-none focus:ring-2 ring-blue-100" />
+        <div className="flex flex-wrap gap-1.5 my-4">
+          {CATEGORIES.map(c => (
+            <button key={c} onClick={() => setCategory(c)} className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase transition-all ${category === c ? 'bg-blue-600 text-white shadow-md' : 'bg-slate-100 text-slate-400'}`}>{c}</button>
+          ))}
+        </div>
+        <div className="flex justify-between items-center pt-3 border-t">
+          <button onClick={() => setIsAnon(!isAnon)} className="flex items-center gap-2 text-[10px] font-black text-slate-400 uppercase">
+            {isAnon ? <Shield size={14} className="text-blue-500"/> : <User size={14}/>} {isAnon ? 'Đăng ẩn danh' : profile.fullName}
+          </button>
+          <button onClick={submitPost} className="bg-blue-600 text-white px-6 py-3 rounded-xl text-[10px] font-black uppercase flex items-center gap-2 shadow-lg hover:scale-105 active:scale-95 transition-transform">
+            <Send size={14}/> Gửi đi
+          </button>
+        </div>
+      </div>
+      {posts.filter(p => p.status === 'approved').map(p => (
+        <div key={p.id} className="bg-white rounded-[32px] border border-slate-100 shadow-sm p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black ${p.authorUsername === ADMIN_ACCOUNT.user ? 'bg-red-600 text-white' : 'bg-blue-50 text-blue-600'}`}>{p.author[0]}</div>
+              <div>
+                <h4 className="text-[11px] font-black uppercase">{p.author} {p.authorUsername === ADMIN_ACCOUNT.user && "🛡️"}</h4>
+                <span className="text-[9px] font-bold text-blue-500 uppercase">{p.className} • {p.category}</span>
+              </div>
+            </div>
+            {!p.isAnon && p.authorUsername !== profile.username && (
+              <button onClick={() => onChat({username: p.authorUsername, fullName: p.author})} className="p-2.5 text-blue-600 hover:bg-blue-50 rounded-xl"><MessageCircle size={18}/></button>
+            )}
+          </div>
+          <p className="text-slate-700 text-sm leading-relaxed whitespace-pre-wrap">{p.content}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InboxView({ currentUser, allUsers, onChat }) {
+  const admin = allUsers.find(u => u.username === ADMIN_ACCOUNT.user);
+  const others = allUsers.filter(u => u.username !== currentUser.username && u.username !== ADMIN_ACCOUNT.user);
+
+  return (
+    <div className="space-y-4">
+       <h2 className="font-black uppercase text-[10px] text-slate-400 mb-4 tracking-widest">Hộp thư tin nhắn</h2>
+       {admin && (
+         <div onClick={() => onChat(admin)} className="bg-blue-600 p-5 rounded-[28px] flex items-center gap-4 cursor-pointer shadow-xl hover:scale-[1.03] transition-transform border-4 border-white">
+           <div className="w-14 h-14 rounded-2xl bg-white text-blue-600 flex items-center justify-center font-black text-xl">Vy</div>
+           <div className="flex-1">
+             <h4 className="text-[14px] font-black uppercase text-white flex items-center gap-2">Hà Lê Vy <Star size={14} fill="white"/></h4>
+             <p className="text-[9px] text-blue-100 font-bold uppercase italic opacity-80">Quản trị viên hệ thống</p>
+           </div>
+           <div className="bg-white/20 p-3 rounded-2xl text-white"><MessageCircle size={24}/></div>
+         </div>
+       )}
+       <div className="pt-4 grid gap-3">
+         {others.map(u => (
+           <div key={u.id} onClick={() => onChat(u)} className="bg-white p-4 rounded-[24px] border border-slate-100 flex items-center gap-4 cursor-pointer hover:bg-blue-50 transition-all">
+             <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center font-black text-lg">{u.fullName?.[0]}</div>
+             <div>
+               <h4 className="text-[12px] font-black uppercase text-slate-800">{u.fullName}</h4>
+               <p className="text-[9px] text-slate-400 font-bold uppercase">Lớp {u.className}</p>
+             </div>
+           </div>
+         ))}
+       </div>
+    </div>
+  );
+}
+
+function TransferView({ profile, db, appId, transfers }) {
+  const [targetSuffix, setTargetSuffix] = useState('');
+  const [reason, setReason] = useState('');
+  const myTransfers = transfers.filter(t => t.username === profile.username);
+
+  // Lấy khối của học sinh hiện tại (VD: từ "6A1" lấy số "6")
+  const currentGrade = profile.grade || (profile.className.match(/\d+/)?.[0] || '6');
+
+  const request = async () => {
+    if (!targetSuffix || !reason) return alert("Vui lòng nhập đầy đủ thông tin!");
+    const fullNewClass = `${currentGrade}${targetSuffix.toUpperCase()}`;
+    
+    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'transfers'), {
+      username: profile.username,
+      fullName: profile.fullName,
+      oldClass: profile.className,
+      newClass: fullNewClass,
+      reason,
+      status: 'pending',
+      adminNote: '',
+      createdAt: serverTimestamp()
+    });
+    alert("Yêu cầu đã được gửi!");
+    setTargetSuffix(''); setReason('');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white p-8 rounded-[40px] border shadow-sm">
+        <h3 className="font-black uppercase text-sm mb-6 flex items-center gap-2 text-blue-600"><Repeat size={20}/> Chuyển lớp nội bộ khối {currentGrade}</h3>
+        <div className="space-y-4">
+          <div>
+            <label className="text-[10px] font-black uppercase text-slate-400 ml-2 mb-1 block">Tên lớp mới (Khối {currentGrade} cố định)</label>
+            <div className="flex items-center bg-slate-50 rounded-2xl overflow-hidden border border-transparent focus-within:border-blue-200">
+               <div className="bg-blue-600 text-white px-5 py-4 font-black text-sm">{currentGrade}</div>
+               <input placeholder="VD: A5, B1..." value={targetSuffix} onChange={e => setTargetSuffix(e.target.value.toUpperCase())} className="flex-1 p-4 bg-transparent text-sm font-bold outline-none" />
+            </div>
+            <p className="text-[9px] text-slate-400 mt-2 ml-2 italic font-medium">* Hệ thống tự động ghép: {currentGrade}{targetSuffix || "..."}</p>
+          </div>
+          <div>
+            <label className="text-[10px] font-black uppercase text-slate-400 ml-2 mb-1 block">Lý do mong muốn chuyển</label>
+            <textarea placeholder="Tại sao bạn muốn chuyển lớp?" value={reason} onChange={e => setReason(e.target.value)} className="w-full p-4 bg-slate-50 rounded-2xl text-sm min-h-[100px] border-none outline-none focus:ring-2 ring-blue-50" />
+          </div>
+          <button onClick={request} className="w-full bg-blue-600 text-white py-5 rounded-2xl font-black text-[11px] uppercase shadow-lg shadow-blue-200 active:scale-95 transition-all">Gửi yêu cầu xét duyệt</button>
+        </div>
+      </div>
+      
+      <div className="space-y-4">
+        <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Trạng thái yêu cầu</h4>
+        {myTransfers.map(t => (
+          <div key={t.id} className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm relative overflow-hidden">
+            <div className={`absolute top-0 left-0 w-1 h-full ${t.status === 'pending' ? 'bg-orange-400' : t.status === 'approved' ? 'bg-green-500' : 'bg-red-500'}`} />
+            <div className="flex justify-between items-start">
+              <div>
+                <div className="text-[10px] font-black uppercase tracking-tight">{t.oldClass} <span className="text-slate-300">→</span> {t.newClass}</div>
+                <div className="text-[9px] text-slate-500 mt-2 font-medium italic">"{t.reason}"</div>
+                {t.adminNote && (
+                  <div className="mt-3 p-3 bg-red-50 text-red-600 rounded-xl border border-red-100">
+                    <div className="text-[8px] font-black uppercase mb-1">Lời nhắn từ Admin:</div>
+                    <div className="text-[10px] font-bold">{t.adminNote}</div>
+                  </div>
+                )}
+              </div>
+              <div className={`px-3 py-1.5 rounded-xl text-[8px] font-black uppercase ${t.status === 'pending' ? 'bg-orange-100 text-orange-600' : t.status === 'approved' ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+                {t.status === 'pending' ? 'Đang xét' : t.status === 'approved' ? 'Thành công' : 'Bị từ chối'}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ChatBox({ currentUser, otherUser, db, appId, onBack }) {
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const scrollRef = useRef(null);
+  const chatId = [currentUser.username, otherUser.username].sort().join('_VS_');
+
+  useEffect(() => {
+    const q = query(collection(db, 'artifacts', appId, 'public', 'data', 'chats', chatId, 'messages'), orderBy('createdAt', 'asc'));
+    const unsub = onSnapshot(q, (s) => {
+      setMessages(s.docs.map(d => ({id: d.id, ...d.data()})));
+      setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+    }, (err) => console.error(err));
+    return () => unsub();
+  }, [chatId]);
+
+  const send = async () => {
+    if (!text.trim()) return;
+    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'chats', chatId, 'messages'), {
+      text: text.trim(),
+      sender: currentUser.username,
+      createdAt: serverTimestamp()
+    });
+    setText('');
+  };
+
+  return (
+    <div className="flex flex-col h-[75vh] bg-white rounded-[40px] shadow-2xl overflow-hidden border border-slate-200">
+      <div className="p-5 bg-slate-900 text-white flex items-center gap-3">
+        <button onClick={onBack} className="p-2 hover:bg-slate-800 rounded-full transition-colors"><ArrowLeft size={18}/></button>
+        <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-black text-xs">{otherUser.fullName[0]}</div>
+        <div>
+           <h3 className="text-xs font-black uppercase">{otherUser.fullName}</h3>
+           <p className="text-[8px] text-blue-400 font-bold uppercase">Phòng chat bảo mật</p>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50">
+        {messages.map(m => (
+          <div key={m.id} className={`flex ${m.sender === currentUser.username ? 'justify-end' : 'justify-start'}`}>
+            <div className={`max-w-[75%] p-4 rounded-3xl text-sm ${m.sender === currentUser.username ? 'bg-blue-600 text-white rounded-tr-none' : 'bg-white text-slate-800 rounded-tl-none border border-slate-100 shadow-sm'}`}>{m.text}</div>
+          </div>
+        ))}
+        <div ref={scrollRef} />
+      </div>
+      <div className="p-5 bg-white flex gap-2 border-t">
+        <input placeholder="Gửi tin nhắn..." value={text} onChange={e => setText(e.target.value)} onKeyPress={e => e.key === 'Enter' && send()} className="flex-1 bg-slate-100 px-5 py-4 rounded-2xl text-sm outline-none" />
+        <button onClick={send} className="bg-blue-600 text-white p-4 rounded-2xl shadow-lg hover:scale-105 active:scale-95 transition-transform"><Send size={20}/></button>
+      </div>
+    </div>
+  );
+}
+
+function AdminDashboard({ posts, allUsers, db, appId, transfers }) {
+  const [tab, setTab] = useState('promote');
+  const [loading, setLoading] = useState(false);
+  const [rejectingTransfer, setRejectingTransfer] = useState(null);
+  const [rejectNote, setRejectNote] = useState('');
+  const [editUser, setEditUser] = useState(null);
+
+  const handlePromoteGrade = async (currentGrade) => {
+    const students = allUsers.filter(u => Number(u.grade) === Number(currentGrade) && u.role !== 'admin');
+    if (students.length === 0) return alert(`Không có học sinh khối ${currentGrade}`);
+    if (!window.confirm(`Sẵn sàng nâng toàn bộ khối ${currentGrade}?`)) return;
+
+    setLoading(true);
+    try {
+      for (const s of students) {
+        const uRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', s.username.toLowerCase());
+        if (Number(currentGrade) === 9) {
+          await updateDoc(uRef, { grade: 10, className: "CỰU HỌC SINH" });
+        } else {
+          const nextGrade = Number(currentGrade) + 1;
+          const newClassName = s.className.replace(String(currentGrade), String(nextGrade));
+          await updateDoc(uRef, { grade: nextGrade, className: newClassName });
+        }
+      }
+      alert(`Đã nâng khối ${currentGrade} thành công!`);
+    } catch (e) { alert(e.message); }
+    finally { setLoading(false); }
+  };
+
+  const handleApproveTransfer = async (t) => {
+    setLoading(true);
+    try {
+      const uRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', t.username.toLowerCase());
+      const tRef = doc(db, 'artifacts', appId, 'public', 'data', 'transfers', t.id);
+      
+      const gradeMatch = t.newClass.match(/\d+/);
+      const newGrade = gradeMatch ? parseInt(gradeMatch[0]) : 6;
+
+      await updateDoc(uRef, { className: t.newClass, grade: newGrade });
+      await updateDoc(tRef, { status: 'approved' });
+      alert(`Đã chấp nhận chuyển học sinh ${t.fullName} qua lớp ${t.newClass}`);
+    } catch (e) { alert(e.message); }
+    finally { setLoading(false); }
+  };
+
+  const handleRejectTransfer = async () => {
+    if (!rejectNote.trim()) return alert("Vui lòng nhập lý do từ chối!");
+    setLoading(true);
+    try {
+      const tRef = doc(db, 'artifacts', appId, 'public', 'data', 'transfers', rejectingTransfer.id);
+      await updateDoc(tRef, { 
+        status: 'rejected',
+        adminNote: rejectNote.trim()
+      });
+      alert("Đã gửi phản hồi từ chối.");
+      setRejectingTransfer(null);
+      setRejectNote('');
+    } catch (e) { alert(e.message); }
+    finally { setLoading(false); }
+  };
+
+  return (
+    <div className="space-y-6">
+      {loading && <div className="fixed inset-0 z-[999] bg-slate-900/90 backdrop-blur-md flex items-center justify-center text-white font-black italic tracking-widest uppercase">ĐANG ĐỒNG BỘ DỮ LIỆU...</div>}
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 bg-slate-900 p-2 rounded-3xl">
+        {[
+          {id:'promote', icon:<ChevronUp size={14}/>, label:'Nâng Khối'},
+          {id:'posts', icon:<CheckCircle size={14}/>, label:'Duyệt CFS'},
+          {id:'transfers', icon:<Repeat size={14}/>, label:'Chuyển Lớp'},
+          {id:'users', icon:<Users size={14}/>, label:'Thành Viên'}
+        ].map(btn => (
+          <button key={btn.id} onClick={() => setTab(btn.id)} className={`flex items-center justify-center gap-2 py-4 rounded-2xl text-[9px] font-black uppercase transition-all ${tab === btn.id ? 'bg-blue-600 text-white shadow-xl' : 'text-slate-500 hover:text-slate-300'}`}>
+            {btn.icon} {btn.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'promote' && (
+        <div className="grid gap-4">
+          {[6, 7, 8, 9].map(g => (
+            <div key={g} className="bg-slate-900 p-6 rounded-[32px] border border-slate-800 flex items-center justify-between">
+              <div>
+                 <h4 className="text-white font-black uppercase text-xs">Học sinh khối {g}</h4>
+                 <p className="text-[9px] text-slate-500 font-bold uppercase mt-1">Sĩ số: {allUsers.filter(u => Number(u.grade) === g && u.role !== 'admin').length}</p>
+              </div>
+              <button onClick={() => handlePromoteGrade(g)} className="bg-blue-600 text-white px-6 py-4 rounded-2xl text-[9px] font-black uppercase hover:bg-blue-500 transition-all">
+                Nâng Lên {g === 9 ? 'Cựu HS' : `Khối ${g+1}`}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'posts' && (
+        <div className="space-y-4">
+          {posts.filter(p => p.status === 'pending').map(p => (
+            <div key={p.id} className="bg-slate-900 p-6 rounded-[32px] border border-slate-800">
+               <div className="flex justify-between items-start mb-4">
+                 <div>
+                   <div className="text-[10px] font-black text-blue-400 uppercase">{p.author} ({p.className})</div>
+                 </div>
+                 <div className="flex gap-2">
+                   <button onClick={async () => await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'posts', p.id), {status:'approved'})} className="p-3 bg-green-500/10 text-green-500 rounded-xl border border-green-500/20"><CheckCircle size={18}/></button>
+                   <button onClick={async () => await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'posts', p.id))} className="p-3 bg-red-500/10 text-red-500 rounded-xl border border-red-500/20"><Trash2 size={18}/></button>
+                 </div>
+               </div>
+               <p className="text-sm text-slate-300 italic">"{p.content}"</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'transfers' && (
+        <div className="space-y-4">
+          {transfers.filter(t => t.status === 'pending').map(t => (
+            <div key={t.id} className="bg-slate-900 p-6 rounded-[32px] border border-slate-800">
+               <div className="flex justify-between items-center mb-4">
+                 <div className="text-[10px] font-black text-white uppercase">{t.fullName}</div>
+                 <div className="bg-blue-600/10 text-blue-500 px-3 py-1.5 rounded-xl text-[9px] font-black uppercase border border-blue-500/20">{t.oldClass} → {t.newClass}</div>
+               </div>
+               <p className="text-xs text-slate-400 mb-6 font-medium italic">"Lý do: {t.reason}"</p>
+               <div className="flex gap-2">
+                 <button onClick={() => handleApproveTransfer(t)} className="flex-1 bg-green-600 text-white py-4 rounded-xl text-[9px] font-black uppercase shadow-lg shadow-green-900/20">Chấp nhận</button>
+                 <button onClick={() => setRejectingTransfer(t)} className="flex-1 bg-red-600 text-white py-4 rounded-xl text-[9px] font-black uppercase shadow-lg shadow-red-900/20">Từ chối</button>
+               </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'users' && (
+        <div className="space-y-3">
+          {allUsers.filter(u => u.role !== 'admin').map(u => (
+            <div key={u.id} className="bg-slate-900 p-4 rounded-2xl border border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-slate-800 rounded-xl flex items-center justify-center text-slate-500 font-black text-xs">{u.fullName?.[0]}</div>
+                <div>
+                  <h4 className="text-[11px] font-black uppercase text-white">{u.fullName}</h4>
+                  <p className="text-[8px] text-slate-500 uppercase font-bold tracking-tighter">{u.className} • Khối {u.grade}</p>
+                </div>
+              </div>
+              <div className="flex gap-1">
+                 <button onClick={() => setEditUser(u)} className="p-2.5 bg-blue-500/10 text-blue-500 rounded-xl border border-blue-500/20"><Edit3 size={16}/></button>
+                 <button onClick={async () => { if(window.confirm(`Xóa user ${u.username}?`)) await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', u.username.toLowerCase())); }} className="p-2.5 bg-red-500/10 text-red-500 rounded-xl border border-red-500/20"><Trash2 size={16}/></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* MODAL TỪ CHỐI CHUYỂN LỚP */}
+      {rejectingTransfer && (
+        <div className="fixed inset-0 z-[900] bg-slate-950/95 flex items-center justify-center p-6 text-slate-900">
+           <div className="bg-white w-full max-w-sm p-8 rounded-[40px] shadow-2xl">
+              <div className="text-center mb-6">
+                <div className="w-16 h-16 bg-red-100 text-red-600 rounded-3xl flex items-center justify-center mx-auto mb-4"><XCircle size={32}/></div>
+                <h3 className="font-black uppercase text-sm text-slate-800">Lý do từ chối</h3>
+                <p className="text-[10px] text-slate-400 font-bold uppercase mt-1">Gửi lời nhắn cho: {rejectingTransfer.fullName}</p>
+              </div>
+              <textarea placeholder="VD: Lớp đã quá sĩ số, vui lòng chọn lớp khác..." value={rejectNote} onChange={e => setRejectNote(e.target.value)} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold min-h-[120px] outline-none border border-transparent focus:border-red-200" />
+              <div className="flex gap-2 mt-6">
+                 <button onClick={() => {setRejectingTransfer(null); setRejectNote('');}} className="flex-1 bg-slate-100 text-slate-400 py-4 rounded-2xl text-[10px] font-black uppercase">Hủy bỏ</button>
+                 <button onClick={handleRejectTransfer} className="flex-1 bg-red-600 text-white py-4 rounded-2xl text-[10px] font-black uppercase shadow-lg shadow-red-200">Xác nhận</button>
+              </div>
+           </div>
+        </div>
+      )}
+
+      {/* MODAL SỬA USER */}
+      {editUser && (
+        <div className="fixed inset-0 z-[900] bg-slate-950/95 flex items-center justify-center p-6 text-slate-900">
+           <div className="bg-white w-full max-w-sm p-8 rounded-[40px] shadow-2xl">
+              <h3 className="font-black uppercase text-xs mb-6 text-blue-600">Sửa hồ sơ: {editUser.username}</h3>
+              <div className="space-y-4">
+                 <div>
+                   <label className="text-[9px] font-black text-slate-400 uppercase ml-1">Họ tên</label>
+                   <input value={editUser.fullName} onChange={e => setEditUser({...editUser, fullName: e.target.value.toUpperCase()})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none" />
+                 </div>
+                 <div>
+                   <label className="text-[9px] font-black text-slate-400 uppercase ml-1">Lớp</label>
+                   <input value={editUser.className} onChange={e => setEditUser({...editUser, className: e.target.value.toUpperCase()})} className="w-full p-4 bg-slate-50 rounded-2xl text-xs font-bold outline-none" />
+                 </div>
+                 <div className="flex gap-2 pt-4">
+                   <button onClick={() => setEditUser(null)} className="flex-1 bg-slate-100 py-4 rounded-2xl text-[10px] font-black uppercase text-slate-400">Hủy</button>
+                   <button onClick={async () => {
+                     setLoading(true);
+                     try {
+                        const uRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', editUser.username.toLowerCase());
+                        const gradeMatch = editUser.className.match(/\d+/);
+                        const newGrade = gradeMatch ? parseInt(gradeMatch[0]) : 6;
+                        await updateDoc(uRef, { ...editUser, grade: newGrade });
+                        setEditUser(null);
+                        alert("Đã cập nhật!");
+                     } catch(e) { alert(e.message); }
+                     finally { setLoading(false); }
+                   }} className="flex-1 bg-blue-600 text-white py-4 rounded-2xl text-[10px] font-black uppercase">Lưu</button>
+                 </div>
+              </div>
+           </div>
+        </div>
+      )}
+    </div>
+  );
+}
